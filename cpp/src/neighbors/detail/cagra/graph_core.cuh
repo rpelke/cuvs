@@ -990,9 +990,12 @@ void merge_graph_gpu(
   d_mst_graph.prefetch_next_batch();
   d_mst_graph_num_edges.prefetch_next_batch();
 
-  thrust::sequence(raft::resource::get_thrust_policy(res),
-                   d_uf_parent.data_handle(),
-                   d_uf_parent.data_handle() + graph_size);
+  const bool count_components = !guarantee_connectivity;
+  if (count_components) {
+    thrust::sequence(raft::resource::get_thrust_policy(res),
+                     d_uf_parent.data_handle(),
+                     d_uf_parent.data_handle() + graph_size);
+  }
 
   const uint32_t num_warps = 4;
   const dim3 threads_merge(raft::WarpSize * num_warps, 1, 1);
@@ -1020,10 +1023,12 @@ void merge_graph_gpu(
 
     // Must be enqueued before prefetch_next_batch(), which syncs the stream before the batch
     // buffer is reused.
-    const uint32_t blocks_union = raft::ceildiv<uint64_t>(output_view.size(), threads_union);
-    kern_union_edges<IdxT>
-      <<<blocks_union, threads_union, 0, raft::resource::get_cuda_stream(res).get()>>>(
-        output_view, static_cast<uint64_t>(batch_size) * i_batch, d_uf_parent);
+    if (count_components) {
+      const uint32_t blocks_union = raft::ceildiv<uint64_t>(output_view.size(), threads_union);
+      kern_union_edges<IdxT>
+        <<<blocks_union, threads_union, 0, raft::resource::get_cuda_stream(res).get()>>>(
+          output_view, static_cast<uint64_t>(batch_size) * i_batch, d_uf_parent);
+    }
 
     d_output_graph.prefetch_next_batch();
     d_mst_graph.prefetch_next_batch();
@@ -1920,8 +1925,10 @@ auto optimize(
                  (time_make_end - time_make_start) * 1000.0);
 
   // Union-find forest of the merged graph for the connectivity check (random access / atomics)
-  auto d_uf_parent =
-    raft::make_device_mdarray<IdxT>(res, default_ws_mr, raft::make_extents<int64_t>(graph_size));
+  auto d_uf_parent = raft::make_device_mdarray<IdxT>(
+    res,
+    default_ws_mr,
+    raft::make_extents<int64_t>(guarantee_connectivity ? int64_t{0} : int64_t(graph_size)));
 
   // merge graph -- will always use GPU path
   {
@@ -1950,7 +1957,9 @@ auto optimize(
 
   // d_rev_graph_count is no longer needed after the merge and serves as scratch here.
   const uint64_t num_components =
-    log_connected_components<IdxT>(res, d_uf_parent.view(), d_rev_graph_count.view());
+    guarantee_connectivity
+      ? uint64_t{1}
+      : log_connected_components<IdxT>(res, d_uf_parent.view(), d_rev_graph_count.view());
 
   raft::resource::sync_stream(res);
 
