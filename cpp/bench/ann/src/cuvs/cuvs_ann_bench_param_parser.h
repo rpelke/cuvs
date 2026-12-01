@@ -271,6 +271,26 @@ void parse_build_param(const nlohmann::json& conf, cuvs::neighbors::nn_descent::
   }
 }
 
+template <typename T, typename IdxT>
+void parse_build_param(const nlohmann::json& conf,
+                       cuvs::neighbors::graph_build_params::gpipnn_params& param)
+{
+  if (conf.contains("max_candidates")) { param.max_candidates = conf.at("max_candidates"); }
+  if (conf.contains("leaf_degree")) { param.leaf_degree = conf.at("leaf_degree"); }
+  if (conf.contains("hash_bits")) { param.hash_bits = conf.at("hash_bits"); }
+  if (conf.contains("max_leaf_size")) { param.max_leaf_size = conf.at("max_leaf_size"); }
+  if (conf.contains("min_leaf_size")) { param.min_leaf_size = conf.at("min_leaf_size"); }
+  if (conf.contains("leader_fraction")) { param.leader_fraction = conf.at("leader_fraction"); }
+  if (conf.contains("max_leaders")) { param.max_leaders = conf.at("max_leaders"); }
+  if (conf.contains("fanout_level0")) { param.fanout_level0 = conf.at("fanout_level0"); }
+  if (conf.contains("fanout_level1")) { param.fanout_level1 = conf.at("fanout_level1"); }
+  if (conf.contains("max_rounds")) { param.max_rounds = conf.at("max_rounds"); }
+  if (conf.contains("alpha")) { param.alpha = conf.at("alpha"); }
+  if (conf.contains("leaf_batch_mib")) { param.leaf_batch_mib = conf.at("leaf_batch_mib"); }
+  if (conf.contains("dataset_max_abs")) { param.dataset_max_abs = conf.at("dataset_max_abs"); }
+  if (conf.contains("seed")) { param.seed = conf.at("seed"); }
+}
+
 inline void parse_build_param(const nlohmann::json& conf, cuvs::neighbors::vpq_params& param)
 {
   if (conf.contains("pq_bits")) { param.pq_bits = conf.at("pq_bits"); }
@@ -355,6 +375,7 @@ void parse_build_param(const nlohmann::json& conf, cuvs::neighbors::cagra::index
   nlohmann::json ivf_pq_search_conf = collect_conf_with_prefix(conf, "ivf_pq_search_");
   nlohmann::json nn_descent_conf    = collect_conf_with_prefix(conf, "nn_descent_");
   nlohmann::json ace_conf           = collect_conf_with_prefix(conf, "ace_");
+  nlohmann::json gpipnn_conf        = collect_conf_with_prefix(conf, "gpipnn_");
 
   // Determine and initialize graph build algorithm.
   // Priority 1: explicit "graph_build_algo" config key.
@@ -370,6 +391,8 @@ void parse_build_param(const nlohmann::json& conf, cuvs::neighbors::cagra::index
       graph_build_algo = "NN_DESCENT";
     } else if (!ace_conf.empty()) {
       graph_build_algo = "ACE";
+    } else if (!gpipnn_conf.empty()) {
+      graph_build_algo = "GPIPNN";
     }
     // else: leave as monostate → AUTO in cagra_build.cuh
   }
@@ -396,6 +419,13 @@ void parse_build_param(const nlohmann::json& conf, cuvs::neighbors::cagra::index
             params.graph_build_params)) {
         params.graph_build_params = cuvs::neighbors::graph_build_params::iterative_search_params{};
       }
+    } else if (graph_build_algo == "GPIPNN") {
+      if (!std::holds_alternative<cuvs::neighbors::graph_build_params::gpipnn_params>(
+            params.graph_build_params)) {
+        cuvs::neighbors::graph_build_params::gpipnn_params gpipnn_params{};
+        gpipnn_params.graph_degree = params.graph_degree;
+        params.graph_build_params  = gpipnn_params;
+      }
     }
   }
 
@@ -414,6 +444,8 @@ void parse_build_param(const nlohmann::json& conf, cuvs::neighbors::cagra::index
       } else if constexpr (std::is_same_v<U,
                                           cuvs::neighbors::graph_build_params::nn_descent_params>) {
         parse_build_param<T, IdxT>(nn_descent_conf, arg);
+      } else if constexpr (std::is_same_v<U, cuvs::neighbors::graph_build_params::gpipnn_params>) {
+        parse_build_param<T, IdxT>(gpipnn_conf, arg);
       }
     },
     params.graph_build_params);
